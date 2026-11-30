@@ -125,8 +125,13 @@ def legend(fig, handles, columns):
                fontsize=10.5, columnspacing=1.25)
 
 
-def swatch(label, color, style="-", marker=None):
-    return Line2D([], [], color=color, ls=style, label=label, lw=2.2, marker=marker)
+def swatch(label, color, style="-", marker=None, fillstyle="full"):
+    return Line2D([], [], color=color, ls=style, label=label, lw=2.2, marker=marker, fillstyle=fillstyle)
+
+
+def early_stopping_markers(ax, runs, color):
+    ax.scatter([run.es for run in runs], [run.epochs.at[run.es, "test_acc"] for run in runs],
+               s=48, facecolors="white", edgecolors=color, linewidths=1.6, zorder=4, clip_on=False)
 
 
 def epoch_axis(ax, end, label=None, ylim=None, percentage=True):
@@ -154,7 +159,7 @@ def save(fig, out, name):
     plt.close(fig)
 
 
-def main_figures(out, sweep, pair, subset, methods):
+def memorization_figure(out, sweep, pair):
     metrics = (
         ("fit_clean", "Clean labels fitted", CLEAN),
         ("recovered", "Original label on corrupted images", TRUE),
@@ -162,13 +167,14 @@ def main_figures(out, sweep, pair, subset, methods):
     )
     fig, axes = new_figure(
         "When does the network start fitting wrong labels?",
-        "Symmetric label flips. Shading at 40% spans the seed range. Vertical lines show each seed’s milestones.",
-        (2, 2), (12, 8.4), sharex=True, sharey=True,
+        "Shading spans the seed range for each 40% condition. Vertical lines show seed-specific milestones.",
+        (2, 3), (15.5, 7.5), sharex=True, sharey=True,
     )
-    fig.subplots_adjust(top=.81, bottom=.19, hspace=.44, wspace=.20)
-    for ax, rate in zip(axes.flat, RATES[1:]):
-        group = sweep[rate]
-        ax.set_title(f"{rate:.0%} noise  ·  {seed_label(group)}", loc="left")
+    fig.subplots_adjust(left=.085, top=.79, bottom=.13, hspace=.50, wspace=.23)
+    groups = [(f"{rate:.0%} symmetric", sweep[rate]) for rate in RATES[1:]]
+    groups.append(("40% pair-flip", pair))
+    for ax, (label, group) in zip(axes.flat, groups):
+        ax.set_title(f"{label}  ·  {seed_label(group)}", loc="left")
         for field, _, color, style in DIAGNOSTICS:
             times = {getattr(run, field) for run in group} - {None}
             for epoch in sorted(times):
@@ -176,24 +182,34 @@ def main_figures(out, sweep, pair, subset, methods):
         for key, _, color in reversed(metrics):
             series_plot(ax, group, key, color, band=True, style="--" if key == "fit_clean" else "-")
         epoch_axis(ax, 60, "Share of subset" if ax in axes[:, 0] else None, (0, 1.03))
-    for ax in axes[0]:
+    for ax in axes[0, :2]:
         ax.set_xlabel("")
-    legend(fig, [swatch(label, color, "--" if key == "fit_clean" else "-") for key, label, color in metrics]
-           + [swatch(label, color, style) for _, label, color, style in DIAGNOSTICS], 3)
+    axes[0, 2].tick_params(labelbottom=True)
+    legend_ax = axes[1, 2]
+    legend_ax.set_axis_off()
+    legend_ax.legend(
+        handles=[swatch(label, color, "--" if key == "fit_clean" else "-") for key, label, color in metrics]
+        + [swatch(label, color, style) for _, label, color, style in DIAGNOSTICS],
+        loc="center left", labelspacing=.95, fontsize=11,
+    )
     save(fig, out, "F1")
 
+
+def main_figures(out, sweep, pair, subset, methods):
+    memorization_figure(out, sweep, pair)
+
     fig, ((ax,),) = new_figure(
-        "Clean test accuracy across noise rates",
-        "Symmetric label flips. Lines show seed means. Each dot shows a run’s score at its noisy-validation choice.",
+        "Clean test accuracy and early stopping",
+        "Symmetric label flips. Lines show seed means. Circles mark each run’s best noisy validation epoch.",
     )
     for rate, color in zip(RATES, RATE_COLORS):
         group = sweep[rate]
         series_plot(ax, group, "test_acc", color)
-        ax.scatter([run.es for run in group], [run.epochs.at[run.es, "test_acc"] for run in group],
-                   s=48, facecolors="white", edgecolors=color, linewidths=1.6, zorder=4, clip_on=False)
+        early_stopping_markers(ax, group, color)
     epoch_axis(ax, 60, "Clean test accuracy", (0, .9))
     legend(fig, [swatch(f"{rate:.0%} ({seed_label(sweep[rate])})", color)
-                 for rate, color in zip(RATES, RATE_COLORS)], 5)
+                 for rate, color in zip(RATES, RATE_COLORS)]
+           + [swatch("Early stopping (per seed)", CLEAN, "None", "o", fillstyle="none")], 6)
     save(fig, out, "F2")
 
     fig, ((ax,),) = new_figure(
@@ -309,7 +325,10 @@ def method_curves(out, methods):
         ("F8", "sel_precision", "How many selected examples have clean labels?", "Correct labels among selections", (.5, 1)),
     ):
         selection = key == "sel_precision"
-        subtitle = "40% nominal noise. Means and seed ranges across three runs. Vertical dashes mark the warm-up limit."
+        if selection:
+            subtitle = "40% nominal noise. Means and seed ranges across three runs. Vertical dashes mark the warm-up limit."
+        else:
+            subtitle = "40% nominal noise. Shading shows seed ranges. Circles mark each cross-entropy run’s best noisy validation epoch."
         fig, axes = new_figure(title, subtitle, (1, 2), (12, 5.6), sharey=True)
         for ax, (noise, noise_label) in zip(axes[0], NOISES.items()):
             ax.set_title(noise_label, loc="left")
@@ -321,12 +340,17 @@ def method_curves(out, methods):
                 if selection and method == "ce":
                     continue
                 series_plot(ax, methods[noise, method], key, METHOD_COLORS[method], band=True)
+            if not selection:
+                early_stopping_markers(ax, methods[noise, "ce"], METHOD_COLORS["ce"])
             epoch_axis(ax, 60, ylabel if noise == "sym" else None, ylim)
         handles = [swatch(label, METHOD_COLORS[method]) for method, label in METHODS.items()
                    if not selection or method != "ce"]
         handles.append(swatch("End of warm-up", "#8491A7", "--"))
         if selection:
             handles.append(swatch("Clean share before selection (seed mean)", "#8491A7", ":"))
+        else:
+            handles.append(swatch("Cross-entropy at early stopping (per seed)", METHOD_COLORS["ce"],
+                                  "None", "o", fillstyle="none"))
         legend(fig, handles, len(handles))
         save(fig, out, name)
 
@@ -539,8 +563,8 @@ def descriptive_diagnostics(out, sweep, pair):
     save(fig, out, "X2")
 
     fig, axes = new_figure(
-        "The validation scores used to choose an epoch",
-        "Exploratory. 40% nominal noise. The dotted marker uses noisy validation in every panel.",
+        "How noisy validation selects the early-stopping epoch",
+        "Exploratory. 40% nominal noise. Each dotted line marks the epoch with the highest noisy validation accuracy.",
         (2, 3), (13.5, 7.8), sharex=True, sharey=True,
     )
     fig.subplots_adjust(top=.79, bottom=.17, hspace=.43, wspace=.19)
@@ -551,7 +575,7 @@ def descriptive_diagnostics(out, sweep, pair):
         for col, run in enumerate(group):
             ax = axes[row, col]
             name = NOISES[run.args["noise"]]
-            ax.set_title(f"{name} · seed {run.args['seed']} · ES {run.es}", loc="left", fontsize=10.8)
+            ax.set_title(f"{name} · seed {run.args['seed']} · stop at epoch {run.es}", loc="left", fontsize=10.8)
             ax.axvline(run.es, color="#8491A7", ls=":", lw=1.4)
             for key, _, color, style in metrics:
                 series_plot(ax, [run], key, color, style=style)
@@ -595,7 +619,7 @@ def transition_heatmaps(out, runs):
 
 def supporting_tables(out, main, optional):
     inventory, drops = [], []
-    for source, runs in (("Main raw", main), ("Optional Kaggle", optional)):
+    for source, runs in (("Main raw", main), ("Optional runs", optional)):
         for run in runs.values():
             log = (run.path / "train.log").read_text(encoding="utf-8", errors="replace")
             failures = [line.strip() for line in log.splitlines() if "RUN FAILED" in line]
@@ -627,6 +651,7 @@ OPTIONAL_INPUTS = {
     "O3": ("sym0.4_ce_s0", "sym0.4_gce_s0", "pair0.4_gce_s0"),
     "O4": ("c10n-worst_ce_s0", "c10n-worst_smallloss_s0", "c10n-worst_coteach_s0"),
 }
+SHARED_BASELINES = {"sym0.4_ce_s0", "sym0.4_coteach_s0"}
 
 
 def optional_figures(out, optional, main_pair):
@@ -639,7 +664,7 @@ def optional_figures(out, optional, main_pair):
         runs = [optional[run] for run in required]
         if name == "O1":
             fig, axes = new_figure("Augmentation and memorization",
-                                   "Exploratory · Kaggle · symmetric 40% noise · one seed",
+                                   "Exploratory · symmetric 40% noise · one seed",
                                    (1, 2), (11.5, 5.5))
             for ax, key, label in zip(axes[0], ("memorized", "test_acc"),
                                       ("Wrong-label fit", "Clean test accuracy")):
@@ -649,18 +674,20 @@ def optional_figures(out, optional, main_pair):
             legend(fig, [swatch("Augmentation off", CLEAN), swatch("Augmentation on", TRUE)], 2)
         elif name == "O2":
             fig, ((ax,),) = new_figure("How sensitive is Co-teaching to its assumed noise rate?",
-                                       "Exploratory · Kaggle · symmetric 40% noise · one seed", size=(11, 5.4))
+                                       "Exploratory · symmetric 40% noise · one seed", size=(11, 5.4))
             tau = [run.config["tau_used"] for run in runs]
             ax.plot(tau, [run.final.test_acc for run in runs], "-o", color=TRUE)
             ax.plot(tau, [accuracy_at(run, run.es) for run in runs], "--s", color=WRONG)
             ax.set(xticks=tau, xlabel="Assumed noise rate (τ)", ylabel="Clean test accuracy")
             ax.yaxis.set_major_formatter(PercentFormatter(1))
             legend(fig, [swatch("Final", TRUE, marker="o"),
-                         swatch("At noisy-validation choice", WRONG, "--", "s")], 2)
+                         swatch("At early stopping", WRONG, "--", "s")], 2)
         elif name == "O3":
+            subtitle = "Exploratory · 40% nominal noise · one seed"
+            if main_pair.config["gpu"] != runs[2].config["gpu"]:
+                subtitle += " · pair-flip runs used different GPUs"
             fig, axes = new_figure("Generalized cross-entropy and clean test accuracy",
-                                   "Exploratory · 40% nominal noise · one seed · the pair-flip hardware differs",
-                                   (1, 2), (12, 5.5), sharey=True)
+                                   subtitle, (1, 2), (12, 5.5), sharey=True)
             for ax, group, noise in zip(axes[0], (runs[:2], (main_pair, runs[2])), NOISES.values()):
                 for run, label, color in zip(group, ("Cross-entropy", "Generalized cross-entropy"), (CLEAN, TRUE)):
                     series_plot(ax, [run], "test_acc", color)
@@ -670,7 +697,7 @@ def optional_figures(out, optional, main_pair):
                 ax.legend(loc="lower right", fontsize=8.5)
         else:
             fig, ((ax,),) = new_figure("Training on CIFAR-10N human labels",
-                                       "Exploratory · Kaggle · CIFAR-10N Worst labels · one seed per method")
+                                       "Exploratory · CIFAR-10N Worst labels · one seed per method")
             handles = []
             for run, (method, label) in zip(runs, METHODS.items()):
                 color = METHOD_COLORS[method]
@@ -690,11 +717,11 @@ def write_index(out, missing, has_pilot):
         "F4": "Training and test accuracy with true versus random labels",
         "F5": "Loss-based detection AUROC over training",
         "F6": "Clean versus corrupted per-image loss histograms",
-        "F7": "Clean test accuracy for the three training methods",
+        "F7": "Clean test accuracy by method with cross-entropy early stopping",
         "F8": "Selection precision for small-loss and Co-teaching",
         "X1": "Test accuracy dip around crossover",
         "X2": "Matched 50% thresholds and fit gap over training",
-        "X3": "Noisy versus clean validation and test trajectories",
+        "X3": "Noisy validation, clean validation and test accuracy at early stopping",
         "S1": "Realized training-label transition matrices",
     }
     tables = {"T1": "Noise sweep and per-run diagnostics", "T2": "Random-label fit thresholds",
@@ -708,19 +735,26 @@ def write_index(out, missing, has_pilot):
         lines.append("| S4 | Existing pilot figure | [PNG](S4.png) |")
     lines.extend(["", "## Tables", ""])
     lines.extend(f"- [{key}]({key}.csv) · {label}" for key, label in tables.items())
-    lines.extend(["", "## Optional Kaggle figures", ""])
-    for key in OPTIONAL_INPUTS:
+    lines.extend(["", "## Optional figures", ""])
+    optional_labels = {
+        "O1": "Data augmentation and memorization",
+        "O2": "Co-teaching sensitivity to the assumed noise rate",
+        "O3": "Generalized cross-entropy versus cross-entropy",
+        "O4": "Training on CIFAR-10N Worst human labels",
+    }
+    for key, label in optional_labels.items():
         if key in missing:
             lines.append(f"- {key} requires these missing run folders: " +
                          ", ".join(f"`{name}`" for name in missing[key]) + ".")
         else:
-            lines.append(f"- {key} · [PNG]({key}.png) · [PDF]({key}.pdf)")
+            lines.append(f"- {key} · {label} · [PNG]({key}.png) · [PDF]({key}.pdf)")
     lines.extend([
         "", "## Reading the results", "",
         "- Figures X1–X3 and O1–O4 are exploratory. S4 is the pre-existing pilot image.",
+        "- S2 records the GPU, precision and code revision for each run.",
         "- Epoch 0 appears in trajectories when a measurement exists. Calculated milestones use trained epochs.",
         "- Early stopping (ES) uses the highest noisy validation accuracy in epochs 1–60, with ties going to the earliest epoch. Test peaks are descriptive. Test labels are clean.",
-        "- A blank milestone means the threshold was not reached or the measurement did not apply. F1 shows any distinct seed-specific milestone as a vertical line. F2 and F5 show individual seed markers even where the line is a seed mean.",
+        "- A blank milestone means the threshold was not reached or the measurement did not apply. F1 shows any distinct seed-specific milestone as a vertical line. F2, F5 and F7 show individual seed markers even where the line is a seed mean.",
         "- Shaded bands are minimum to maximum across seeds. SD in the tables and F3 is sample standard deviation. The method comparison rule in T4 is a rule from the analysis plan, with no significance claim.",
         "- X1 uses the highest score up to and including crossover and the lowest score strictly after it. F6 reports a share of each subset per bin, and the final column rescales the loss axis by 1,000.",
         "- F8 shows the mean realized clean share as a visual reference. T5 tests each seed against its own realized clean share over every post-warm-up epoch.",
@@ -730,7 +764,7 @@ def write_index(out, missing, has_pilot):
         "```sh",
         "python scripts/plot_results.py --raw ../raw --output results/figures",
         "```", "",
-        "Use `--kaggle PATH` if the optional runs are stored outside `results/kaggle`. No GPU or training is needed.",
+        "The script checks `results/kaggle` for optional runs, then looks in `--raw` if that folder has no run logs. Use `--kaggle PATH` to select a different folder. No GPU or training is needed.",
     ])
     (out / "README.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
 
@@ -738,12 +772,19 @@ def write_index(out, missing, has_pilot):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw", type=Path, default=ROOT / "results/raw")
-    parser.add_argument("--kaggle", type=Path, default=ROOT / "results/kaggle")
+    parser.add_argument("--kaggle", type=Path, help="Optional run directory (defaults to results/kaggle or --raw)")
     parser.add_argument("--output", type=Path, default=ROOT / "results/figures")
     args = parser.parse_args()
-    runs, optional = load_runs(args.raw), load_runs(args.kaggle)
+    runs = load_runs(args.raw)
     if not runs:
         parser.error(f"No run logs in {args.raw}. Pass the folder containing the runs with --raw.")
+    optional_root = args.kaggle if args.kaggle is not None else ROOT / "results/kaggle"
+    shared_directory = optional_root.resolve() == args.raw.resolve()
+    optional = {} if shared_directory else load_runs(optional_root)
+    if shared_directory or (args.kaggle is None and not optional):
+        optional_only = {name for required in OPTIONAL_INPUTS.values() for name in required} - SHARED_BASELINES
+        optional = {name: runs.pop(name) for name in sorted(optional_only) if name in runs}
+        optional.update({name: runs[name] for name in SHARED_BASELINES if name in runs})
     try:
         sweep = {0: [runs["clean_ce_s0"]], .4: seed_group(runs, "sym0.4_ce")}
         sweep.update({rate: [runs[f"sym{rate}_ce_s0"]] for rate in (.2, .6, .8)})
@@ -758,7 +799,7 @@ def main():
     main_tables(args.output, sweep, pair, subset, methods)
     descriptive_diagnostics(args.output, sweep, pair)
     transition_heatmaps(args.output, (sweep[.4][0], pair[0]))
-    supporting_tables(args.output, runs, optional)
+    supporting_tables(args.output, runs, {name: run for name, run in optional.items() if runs.get(name) is not run})
     pilot = ROOT / "results/pilot.png"
     if pilot.is_file():
         shutil.copyfile(pilot, args.output / "S4.png")
