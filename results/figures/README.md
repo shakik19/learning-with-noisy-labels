@@ -35,6 +35,16 @@
 - O3 · Generalized cross-entropy versus cross-entropy · [PNG](O3.png) · [PDF](O3.pdf)
 - O4 · Training on CIFAR-10N Worst human labels · [PNG](O4.png) · [PDF](O4.pdf)
 
+## Post hoc tables (exploratory)
+
+Added after the results were seen. They support the presentation and never change a pre-registered verdict.
+
+- [P1](P1.csv) · Training-set state at epoch 60 and late-epoch test stability, by method
+- [P2](P2.csv) · Last-5-epoch scores and the §4 decision rule applied to them
+- [P3](P3.csv) · Optional and baseline run summary, including the τ precision and keep trade-off
+- [P4](P4.csv) · CIFAR-10N Worst: noise rate and most common wrong label per class
+- [P5](P5.csv) · Late test-accuracy collapses with the training loss before and after
+
 ## Reading the results
 
 - Figures X1–X3 and O1–O4 are exploratory. S4 is the pre-existing pilot image.

@@ -482,21 +482,128 @@ def main_tables(out, sweep, pair, subset, methods):
             ("H3.2", "Cross-entropy at early stopping", es),
             ("H3.3", "Small-loss final", final["smallloss"]),
         ):
-            margin = (a - b).mean()
-            threshold = 2 * max(a.std(ddof=1), b.std(ddof=1))
-            all_ge = bool(np.all(a >= b))
-            reverse_all_ge = bool(np.all(b >= a))
-            verdict = "No clear difference"
-            if margin > threshold and all_ge:
-                verdict = "Co-teaching final outperforms"
-            elif hypothesis == "H3.2" and -margin > threshold and reverse_all_ge:
-                verdict = "Cross-entropy at early stopping outperforms"
             comparisons.append({"noise": noise_label, "hypothesis": hypothesis, "method_a": "Co-teaching final",
-                                "method_b": b_label, "mean_a_minus_b_pp": margin, "twice_larger_sd_pp": threshold,
-                                "a_ge_b_all_seeds": all_ge, "b_ge_a_all_seeds": reverse_all_ge, "verdict": verdict})
+                                "method_b": b_label,
+                                **decision_rule(a, b, "Co-teaching final", b_label, hypothesis == "H3.2")})
     csv_table(out, "T3", method_rows)
     csv_table(out, "T4", comparisons)
     csv_table(out, "T5", precision_rows)
+
+
+def decision_rule(a, b, a_label, b_label, two_sided):
+    """HYPOTHESES.md §4: A beats B if the mean gap exceeds 2 x the larger seed SD and A >= B in every seed."""
+    margin = (a - b).mean()
+    threshold = 2 * max(a.std(ddof=1), b.std(ddof=1))
+    all_ge = bool(np.all(a >= b))
+    reverse_all_ge = bool(np.all(b >= a))
+    verdict = "No clear difference"
+    if margin > threshold and all_ge:
+        verdict = f"{a_label} outperforms"
+    elif two_sided and -margin > threshold and reverse_all_ge:
+        verdict = f"{b_label} outperforms"
+    return {"mean_a_minus_b_pp": margin, "twice_larger_sd_pp": threshold,
+            "a_ge_b_all_seeds": all_ge, "b_ge_a_all_seeds": reverse_all_ge, "verdict": verdict}
+
+
+def last_epochs_mean(run, n=5):
+    return run.trained.test_acc.iloc[-n:].mean() * 100
+
+
+def mean_abs_change(run, start=31):
+    """Average size of the epoch-to-epoch change in test accuracy from `start` to the end, in pp."""
+    return run.trained.test_acc.diff().loc[start:].abs().mean() * 100
+
+
+def post_hoc_tables(out, methods, optional, pair_ce):
+    """Exploratory tables added after the results were seen (labelled P, never used for verdicts)."""
+    state = []
+    for noise, noise_label in NOISES.items():
+        for method, method_label in METHODS.items():
+            runs = methods[noise, method]
+            row = {"noise": noise_label, "method": method_label, "seeds": seed_label(runs)}
+            for key, label in (("fit_clean", "clean_fit"), ("memorized", "wrong_label_fit"),
+                               ("recovered", "recovered")):
+                values = np.array([run.final[key] * 100 for run in runs])
+                row[f"final_{label}_mean_pct"] = values.mean()
+                row[f"final_{label}_sd_pp"] = values.std(ddof=1)
+            changes = [mean_abs_change(run) for run in runs]
+            row["mean_abs_test_change_epochs_31_to_60_pp"] = np.mean(changes)
+            row.update({f"mean_abs_test_change_s{i}_pp": x for i, x in enumerate(changes)})
+            if method == "coteach":
+                net2 = np.array([run.final.test_acc_net2 * 100 for run in runs])
+                row["final_test_net2_mean_pct"] = net2.mean()
+                row["final_test_net2_sd_pp"] = net2.std(ddof=1)
+            state.append(row)
+    csv_table(out, "P1", state)
+
+    robustness = []
+    for noise, noise_label in NOISES.items():
+        last5 = {method: np.array([last_epochs_mean(run) for run in methods[noise, method]]) for method in METHODS}
+        ce = methods[noise, "ce"]
+        es = np.array([accuracy_at(run, run.es) * 100 for run in ce])
+        for method, method_label in METHODS.items():
+            robustness.append({"noise": noise_label, "row": "score", "method": method_label,
+                               "last5_mean_pct": last5[method].mean(), "last5_sd_pp": last5[method].std(ddof=1),
+                               **{f"last5_s{i}_pct": x for i, x in enumerate(last5[method])}})
+        for hypothesis, b_label, b in (
+            ("H3.1", "Cross-entropy last 5", last5["ce"]),
+            ("H3.2", "Cross-entropy at early stopping", es),
+            ("H3.3", "Small-loss last 5", last5["smallloss"]),
+        ):
+            robustness.append({"noise": noise_label, "row": f"{hypothesis} rule on last-5 scores",
+                               "method": f"Co-teaching last 5 vs {b_label}",
+                               **decision_rule(last5["coteach"], b, "Co-teaching last 5", b_label,
+                                               hypothesis == "H3.2")})
+    csv_table(out, "P2", robustness)
+
+    summary = []
+    for run in [optional[name] for name in sorted(optional)] + [pair_ce]:
+        e = run.trained
+        row = {"run": run.name, "method": run.args["method"], "noise": run.args["noise"],
+               "augment": run.args["augment"], "tau_used": run.config["tau_used"],
+               "realized_train_noise_pct": (1 - run.base_clean) * 100,
+               "final_test_pct": run.final.test_acc * 100,
+               "test_peak_pct": accuracy_at(run, run.best_test) * 100, "test_peak_epoch": run.best_test,
+               "es_epoch": run.es, "test_at_es_pct": accuracy_at(run, run.es) * 100,
+               "t_cross": run.t_cross, "first_epoch_wrong_label_fit_10pct": first(e.memorized >= .10),
+               "final_wrong_label_fit_pct": run.final.memorized * 100,
+               "final_clean_fit_pct": run.final.fit_clean * 100,
+               "max_auroc": run.epochs.at[run.best_auc, "auroc_loss"], "final_auroc": run.final.auroc_loss}
+        if "sel_precision" in e:
+            precision, keep = run.final.sel_precision, run.final.sel_fraction
+            row.update({"final_selection_precision_pct": precision * 100, "final_keep_fraction": keep,
+                        "clean_samples_kept_pct_of_clean": precision * keep / run.base_clean * 100,
+                        "wrong_labels_kept_pct_of_batch": (1 - precision) * keep * 100})
+        summary.append(row)
+    csv_table(out, "P3", summary)
+
+    c10n = optional.get("c10n-worst_ce_s0")
+    if c10n is not None:
+        true, noisy, _ = c10n.training_labels()
+        counts = np.zeros((10, 10))
+        np.add.at(counts, (true, noisy), 1)
+        transition = counts / counts.sum(axis=1, keepdims=True)
+        rows = []
+        for i, name in enumerate(CLASSES):
+            wrong = transition[i].copy()
+            wrong[i] = 0
+            j = int(wrong.argmax())
+            rows.append({"original_class": name, "class_noise_pct": (1 - transition[i, i]) * 100,
+                         "most_common_wrong_label": CLASSES[j], "most_common_wrong_pct": wrong[j] * 100,
+                         "share_of_class_noise_pct": wrong[j] / wrong.sum() * 100})
+        csv_table(out, "P4", rows)
+
+    collapses = []
+    candidates = {run.name: run for group in methods.values() for run in group}
+    candidates.update(optional)
+    for run in candidates.values():
+        accuracy, loss = run.epochs.test_acc, run.epochs.train_loss
+        for epoch in accuracy.index[(accuracy.index > 20) & (accuracy.diff() < -.10)]:
+            collapses.append({"run": run.name, "epoch": epoch,
+                              "previous_test_pct": accuracy.at[epoch - 1] * 100, "test_pct": accuracy.at[epoch] * 100,
+                              "previous_train_loss": loss.at[epoch - 1], "train_loss": loss.at[epoch]})
+    csv_table(out, "P5", collapses,
+              ["run", "epoch", "previous_test_pct", "test_pct", "previous_train_loss", "train_loss"])
 
 def descriptive_diagnostics(out, sweep, pair):
     groups = [(f"Sym. {rate:.0%}", sweep[rate], color)
@@ -748,6 +855,18 @@ def write_index(out, missing, has_pilot):
                          ", ".join(f"`{name}`" for name in missing[key]) + ".")
         else:
             lines.append(f"- {key} · {label} · [PNG]({key}.png) · [PDF]({key}.pdf)")
+    post_hoc = {
+        "P1": "Training-set state at epoch 60 and late-epoch test stability, by method",
+        "P2": "Last-5-epoch scores and the §4 decision rule applied to them",
+        "P3": "Optional and baseline run summary, including the τ precision and keep trade-off",
+        "P4": "CIFAR-10N Worst: noise rate and most common wrong label per class",
+        "P5": "Late test-accuracy collapses with the training loss before and after",
+    }
+    lines.extend(["", "## Post hoc tables (exploratory)", "",
+                  "Added after the results were seen. They support the presentation and never change a "
+                  "pre-registered verdict.", ""])
+    lines.extend(f"- [{key}]({key}.csv) · {label}" for key, label in post_hoc.items()
+                 if (out / f"{key}.csv").is_file())
     lines.extend([
         "", "## Reading the results", "",
         "- Figures X1–X3 and O1–O4 are exploratory. S4 is the pre-existing pilot image.",
@@ -804,6 +923,7 @@ def main():
     if pilot.is_file():
         shutil.copyfile(pilot, args.output / "S4.png")
     missing = optional_figures(args.output, optional, pair[0])
+    post_hoc_tables(args.output, methods, optional, pair[0])
     write_index(args.output, missing, pilot.is_file())
     print(f"Generated figures and tables in {args.output.resolve()}")
     if missing:
