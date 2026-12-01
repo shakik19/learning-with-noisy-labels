@@ -1,5 +1,12 @@
 # Infrastructure
 
+Ensure that you have the following tools installed in your local machine:
+**[Terraform](https://developer.hashicorp.com/terraform/tutorials/gcp-get-started/install-cli)**
+**[Gcloud CLI](https://docs.cloud.google.com/sdk/docs/install-sdk?_gl=1*rjyi8n*_up*MQ..&gclid=Cj0KCQiA_bnYBhDcARIsANd3ZIqpH6DxptcKg-OJM2wQFfsTPwMI9eN4ZV0JmWpOJyH8tIkJ5AgrmdgaAtn5EALw_wcB&gclsrc=aw.ds)**
+
+**After installing, you need to sign in to your GCP account and have to have a project**
+
+
 `main.tf` creates **one** GCP virtual machine for training and nothing else:
 
 | Setting | Value | Why |
@@ -11,8 +18,7 @@
 | Image | Deep Learning VM (`pytorch-2-9-cu129-ubuntu-2204-nvidia-580`) | NVIDIA driver preinstalled |
 | Service account | none | the VM never calls Google APIs, so it holds no Google credentials |
 
-All values come from `.env` (template: `.env.example`) via `TF_VAR_*` variables, so the commands
-need no flags:
+All values come from `.env` (template: `.env.example`) via `TF_VAR_*` variables, so the commands need no flags:
 
 ```bash
 set -a; source .env; set +a
