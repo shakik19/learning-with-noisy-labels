@@ -1,14 +1,9 @@
 # Learning with Noisy Labels
 
-AAI2 practical, topic A2. A controlled study of how a deep network trained on partly wrong labels
-first learns the clean structure and later **memorizes the wrong labels**, whether clean and
-corrupted training examples can be told apart by their loss, and whether **Co-teaching**
-(Han et al., 2018) limits the damage.
+A controlled study of how a deep network trained on partly wrong labels first learns the clean structure and later **memorizes the wrong labels**, whether clean and corrupted training examples can be told apart by their loss, and whether **Co-teaching** (Han et al., 2018) limits the damage.
 
 We corrupt CIFAR-10 training labels on purpose (symmetric and pair-flip noise at known rates).
-Because we know exactly which labels are wrong, we can follow every training example through
-training. All hypotheses and decision rules were fixed before the experiments; see
-[HYPOTHESES.md](HYPOTHESES.md).
+Because we know exactly which labels are wrong, we can follow every training example through training. All hypotheses and decision rules were fixed before the experiments; see [HYPOTHESES.md](HYPOTHESES.md).
 
 ## Experiments
 
@@ -20,9 +15,7 @@ training. All hypotheses and decision rules were fixed before the experiments; s
 | **E3** | Does Co-teaching help, and is the exchange between its two networks what helps? | cross-entropy vs. small-loss vs. Co-teaching, symmetric and pair-flip 40 %, 3 seeds |
 | optional | augmentation, GCE loss, wrong forget rate, real human label noise (CIFAR-10N) | Kaggle |
 
-Setup: ResNet-18, SGD with a constant learning rate, no augmentation in the main runs, a fixed
-45k / 5k train / validation split with the **same noise on the validation set** (as in practice),
-and the clean test set used only for reporting.
+Setup: ResNet-18, SGD with a constant learning rate, no augmentation in the main runs, a fixed 45k / 5k train / validation split with the **same noise on the validation set** (as in practice), and the clean test set used only for reporting.
 
 ## Repository layout
 
@@ -50,13 +43,11 @@ uv sync                          # creates .venv with the locked dependencies
 uv run scripts/smoke.sh          # a few minutes; must end with "SMOKE TEST PASSED"
 ```
 
-The smoke test does not need the real dataset (it generates a small fake CIFAR-10 if `data/` is
-empty). For the real experiments, download the data as described in [data/README.md](data/README.md).
+The smoke test does not need the real dataset (it generates a small fake CIFAR-10 if `data/` is empty). For the real experiments, download the data as described in [data/README.md](data/README.md).
 
 ## Reproducing the experiments
 
-Follow [RUNBOOK.md](RUNBOOK.md). In short: create the GPU VM with Terraform, clone the repo,
-`uv sync --frozen`, upload the data, run the pilot, freeze the learning rate and epoch budget, then:
+Follow [RUNBOOK.md](RUNBOOK.md). In short: create the GPU VM with Terraform, clone the repo, `uv sync --frozen`, upload the data, run the pilot, freeze the learning rate and epoch budget, then:
 
 ```bash
 (uv run scripts/run.sh experiments/e1.txt  experiments/e3_sym.txt  &
@@ -70,15 +61,11 @@ A single run can also be started directly, e.g.
 uv run python train.py --name sym0.4_coteach_s0 --noise sym --eta 0.4 --method coteach --seed 0
 ```
 
-and `uv run python train.py --help` lists all options. Re-running an interrupted command continues from
-the last completed epoch.
+and `uv run python train.py --help` lists all options. Re-running an interrupted command continues from the last completed epoch.
 
 ## Outputs
 
-Each run writes to `results/raw/<name>/`: its settings and the **git commit** of the code that
-produced it (`config.json`), the clean and noisy labels (`labels.npz`), one row of metrics per epoch
-(`epochs.csv`), and the loss, prediction and margin of every training example at every epoch
-(`per_sample/`). The formats are listed in [experiments/README.md](experiments/README.md).
+Each run writes to `results/raw/<name>/`: its settings and the **git commit** of the code that produced it (`config.json`), the clean and noisy labels (`labels.npz`), one row of metrics per epoch (`epochs.csv`), and the loss, prediction and margin of every training example at every epoch (`per_sample/`). The formats are listed in [experiments/README.md](experiments/README.md).
 
 ## References
 
